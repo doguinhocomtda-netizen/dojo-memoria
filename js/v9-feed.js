@@ -234,22 +234,25 @@ window.Feed = (() => {
     stream = []; pos = 0; caughtUp = false; used = {}; reinserted = {};
     const q = Quest.Q(), today = Store.dayKey(Date.now());
     const pri = [];
-    q.bosses.filter(b => !b.defeated).map(b => ({ b, fc: Quest.vForecast(b) })).filter(x => x.fc && x.fc <= 3 || (x.b.rage || 0) >= 3).slice(0, 3).forEach(x => pri.push(villainPost(x.b)));
-    q.tasks.filter(t => !t.archived && (Quest.lateHours(t) > 0 || Quest.lateOn(t, today) > 0)).slice(0, 5).forEach(t => pri.push(taskPost(t)));
+    q.bosses.filter(b => !b.defeated && !b.taskId).map(b => ({ b, fc: Quest.vForecast(b) })).filter(x => x.fc && x.fc <= 3 || (x.b.rage || 0) >= 3).slice(0, 3).forEach(x => pri.push(villainPost(x.b)));
+    q.tasks.filter(t => !t.archived && !t.fused && (Quest.lateHours(t) > 0 || Quest.lateOn(t, today) > 0)).slice(0, 5).forEach(t => pri.push(taskPost(t)));
     (Store.dueTexts ? Store.dueTexts() : []).slice(0, 3).forEach(t => pri.push(textDuePost(t)));
     const np = notifPost(); if (np) pri.push(np);
+    if (window.FeedX) try { pri.unshift(...FeedX.top()); } catch (e) { console.warn(e); }
     stream.push(...pri);
     const keys = SRS.due(120), prog = progressPosts();
-    if (!keys.length && !SRS.items().length && !(Store.s.library || []).length) { stream.push(...prog, emptyPost(), endPost()); return; }
+    if (!keys.length && !SRS.items().length && !(Store.s.library || []).length) { stream.push(...prog, emptyPost()); if (window.FeedX) for (let i = 0; i < 4; i++) { const t = FeedX.tipPost(); if (t) stream.push(t); } stream.push(endPost()); return; }
     let n = 0;
     keys.forEach(k => {
       const p = reviewPost(k, false); if (!p) return;
       stream.push(p); n++;
       if (n % 6 === 0 && prog.length) stream.push(prog.shift());
       if (n % 7 === 0) { const g = gapPost(); if (g) stream.push(g); }
+      if (n % 5 === 0 && window.FeedX) { const t = FeedX.tipPost(); if (t) stream.push(t); }
       if (n % 9 === 0) { const [a, b] = flashPair(); stream.push(a, { later: b, after: 4 }); }
     });
     stream.push(...prog);
+    if (window.FeedX && !keys.length) { const t = FeedX.tipPost(); if (t) stream.push(t); }
     stream.push({ caught: true });
   }
   // treino extra infinito: itens fracos aparecem mais
@@ -260,6 +263,7 @@ window.Feed = (() => {
     for (let i = 0; i < n; i++) {
       const r = Math.random();
       if (r < 0.15) { const g = gapPost(); if (g) { out.push(g); continue; } }
+      if (r < 0.27 && window.FeedX) { const t = FeedX.tipPost(); if (t) { out.push(t); continue; } }
       if (r > 0.95) { const [a, b] = flashPair(); out.push(a, { later: b, after: 3 }); continue; }
       if (!all.length) { const g = gapPost(); if (g) out.push(g); continue; }
       let x = Math.random() * tot, j = 0; while (x > w[j] && j < w.length - 1) { x -= w[j]; j++; }

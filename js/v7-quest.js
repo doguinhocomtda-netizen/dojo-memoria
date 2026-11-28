@@ -41,7 +41,7 @@ window.Quest = (() => {
   };
   const TITLES = [[1, "Aspirante"], [3, "Recruta da Memória"], [5, "Cadete"], [8, "Aspirante a Oficial"], [12, "Tenente Mnemônico"], [16, "Capitão do Foco"], [20, "Major da Disciplina"], [25, "Coronel Ômega"], [30, "Lenda Ômega"]];
   const DOJO_XP = { latency: 18, flash: 18, ml80: 30, stress6: 22, palace: 24, director: 24, reading: 22, abstract: 18, words: 22 };
-  const DOJO_NAMES = { latency: "Latência PAO", flash: "Modo Flash", ml80: "Números ML", stress6: "Estresse 6", palace: "Palácio", director: "Diretor de Cena", reading: "Leitura", abstract: "Palavras abstratas", words: "Palavras aleatórias" };
+  const DOJO_NAMES = { obs: "Observação", nomes: "Nomes e rostos", major: "Código fonético", latency: "Latência PAO", flash: "Modo Flash", ml80: "Números ML", stress6: "Estresse 6", palace: "Palácio", director: "Diretor de Cena", reading: "Leitura", abstract: "Palavras abstratas", words: "Palavras aleatórias" };
   const PATTERNS = {
     confusao: { n: "Confusão conceitual", fala: "Cria alternativas parecidas para você distinguir." },
     interpretacao: { n: "Erro de interpretação", fala: "Esconde uma condição importante no enunciado." },
@@ -129,6 +129,14 @@ window.Quest = (() => {
   };
   const defMoves = tier => (MOVE_SETS[tier] || MOVE_SETS.medio).map(([name, kind, pow, lvl]) => ({ name, kind, pow, lvl }));
   const GRACE = [0, 1, 2, 4, 7]; // dias de tolerância por dificuldade quando a missão não tem prazo
+  /* v10 · missão-vilão: ritmo de regeneração e ataque */
+  const MODES = {
+    calmo: { n: "Calmo", every: 3, pct: 6, atkIdle: false, pre: 0, d: "Regenera 6% a cada 3 dias parados. Só ataca no dia do prazo." },
+    normal: { n: "Normal", every: 2, pct: 10, atkIdle: true, pre: 1, d: "Regenera 10% e ataca a cada 2 dias parados. Ataca na véspera e no dia do prazo." },
+    implacavel: { n: "Implacável", every: 1, pct: 14, atkIdle: true, pre: 3, d: "Regenera 14% e ataca todo dia parado. Ataca nos 3 dias antes do prazo." }
+  };
+  // cada etapa tira uma fatia igual do que resta; a conclusão (fatality) leva o resto
+  const stepDmg = (b, t) => Math.max(1, Math.round(b.hp / (t.steps.filter(s => !s.done).length + 2)));
   const evoNeed = b => Math.round(50 + (b.lvl || 1) * 40);
   function vNorm(b) {
     if (!b) return b;
@@ -144,6 +152,7 @@ window.Quest = (() => {
   const daysBetween = (a, b) => Math.round((dayStart(b) - dayStart(a)) / DAY);
   function lateOn(t, d) {
     if (t.type !== "unica" || t.archived || t.done) return 0;
+    if (t.fused && !t.due) return 0; // missão-vilão sem prazo: o castigo é a regeneração, não o atraso
     const ref = t.due || addDays(dk(t.created), GRACE[t.diff] || 2);
     return Math.max(0, daysBetween(ref, d));
   }
@@ -225,10 +234,14 @@ window.Quest = (() => {
     ev.forEach(e => {
       const b = q.bosses.find(x => x.id === e.b); if (!b) return;
       setTimeout(() => {
-        const ban = document.createElement("div"); ban.className = "v-fx-banner" + (e.k === "evolve" ? " evo" : "");
-        ban.innerHTML = e.k === "evolve" ? `<b>${U.esc(b.name)} EVOLUIU!</b><small>Nível ${e.lvl}</small>` : `<b>${U.esc(e.m)}</b><small>${U.esc(b.name)} · ${U.esc(e.txt || "")}</small>`;
+        const ban = document.createElement("div"); ban.className = "v-fx-banner" + (e.k === "evolve" ? " evo" : e.k === "hit" ? " hit" : e.k === "regen" ? " regen" : "");
+        ban.innerHTML = e.k === "evolve" ? `<b>${U.esc(b.name)} EVOLUIU!</b><small>Nível ${e.lvl}</small>` : e.k === "hit" ? `<b>Etapa concluída!</b><small>${U.esc(e.m || "")} · −${e.n} de vida</small>` : e.k === "regen" ? `<b>${U.esc(b.name)} se regenerou</b><small>+${e.n} de vida · missão parada</small>` : `<b>${U.esc(e.m)}</b><small>${U.esc(b.name)} · ${U.esc(e.txt || "")}</small>`;
         stage.appendChild(ban);
-        if (e.k === "strike") {
+        if (e.k === "hit" || e.k === "regen") {
+          if (bossEl) { bossEl.classList.remove("v-hit", "v-regen"); void bossEl.offsetWidth; bossEl.classList.add(e.k === "hit" ? "v-hit" : "v-regen"); const fl = document.createElement("b"); fl.className = "v-fx-dmg" + (e.k === "regen" ? " heal" : ""); fl.textContent = (e.k === "hit" ? "−" : "+") + e.n; bossEl.appendChild(fl); setTimeout(() => fl.remove(), 1400); }
+          if (heroEl && e.k === "hit") { const keep = heroEl.innerHTML; heroEl.innerHTML = heroArt({ noBg: true, pose: "attack" }); setTimeout(() => { heroEl.innerHTML = keep; }, 800); }
+          sfx(e.k === "hit" ? "golpe" : "erro");
+        } else if (e.k === "strike") {
           if (bossEl) { bossEl.classList.remove("v-lunge"); void bossEl.offsetWidth; bossEl.classList.add("v-lunge"); }
           if (heroEl && e.kind === "golpe") {
             const keep = heroEl.innerHTML; heroEl.innerHTML = heroArt({ noBg: true, pose: "hurt" });
@@ -281,6 +294,7 @@ window.Quest = (() => {
     for (const k in d.stats) if (q.stats[k] === undefined) q.stats[k] = d.stats[k];
     for (const k in d.inv) if (q.inv[k] === undefined) q.inv[k] = d.inv[k];
     if (!q.migratedAt) q.migratedAt = dk(Date.now());
+    ["regata", "vestido", "saia"].forEach(id => { if (!q.owned.includes(id)) q.owned.push(id); });
     if (!q.lastProc) q.lastProc = addDays(dk(Date.now()), -1);
     if (q.v < 2) { q.v = 2; q.bosses.forEach(b => { if (b.rage == null) b.rage = 0; }); }
     if (!Array.isArray(q.areas) || !q.areas.length) q.areas = (q.tasks.some(t => LEGACY_AREAS.some(a => a.id === t.area && !DEFAULT_AREAS.some(d => d.id === a.id))) ? LEGACY_AREAS : DEFAULT_AREAS).map(a => ({ ...a }));
@@ -405,11 +419,15 @@ window.Quest = (() => {
     const bs = Q().bosses.filter(b => !b.defeated);
     return bs.find(b => b.id === t.bossId) || bs.find(b => b.area === t.area) || null;
   }
-  function hitBoss(b, dmg) {
+  function hitBoss(b, dmg, final) {
     if (!b || b.defeated) return 0;
-    const armor = 1 - Math.min(0.45, (b.rage || 0) * 0.03 + ((b.lvl || 1) - 1) * 0.01);
+    const armor = final ? 1 : 1 - Math.min(0.45, (b.rage || 0) * 0.03 + ((b.lvl || 1) - 1) * 0.01);
     b.evo = Math.max(0, (b.evo || 0) - 6);
-    const real = Math.min(b.hp, Math.max(1, Math.round(dmg * armor)));
+    let real = Math.min(b.hp, Math.max(1, Math.round(dmg * armor)));
+    // missão-vilão: só cai no golpe final (concluir a missão)
+    const mt = b.taskId && Q().tasks.find(t => t.id === b.taskId);
+    if (mt && !mt.done && !final) real = Math.max(0, Math.min(real, b.hp - 1));
+    if (mt) b.lastHit = Date.now();
     b.hp -= real;
     if (b.rage) b.rage = Math.max(0, b.rage - 1);
     track("dmg", real);
@@ -420,6 +438,7 @@ window.Quest = (() => {
     const q = Q();
     (b.loot || []).forEach(i => { if (!q.owned.includes(i)) q.owned.push(i); });
     q.stats.bosses++;
+    if (b.taskId) return fatality(b);
     award("boss", "Chefão derrotado: " + b.name, 200, 80);
     grantChest("omega", "Chefão derrotado");
     sfx("nivel");
@@ -434,7 +453,9 @@ window.Quest = (() => {
     const r = rewardFor(t, false);
     const key = t.id + "|" + periodKey(t);
     const b = bossFor(t);
-    const dmg = hitBoss(b, (t.diff * 14 + (t.steps.length ? 6 : 0)) * (1 + Math.min(4, combo - 1) * 0.1));
+    const fin = !!(t.fused && b && b.taskId === t.id);
+    if (fin) t.steps.forEach(s => (s.done = true));
+    const dmg = fin ? hitBoss(b, b.hp, true) : hitBoss(b, (t.diff * 14 + (t.steps.length ? 6 : 0)) * (1 + Math.min(4, combo - 1) * 0.1));
     if (t.type === "unica") { t.done = true; t.archived = true; t.doneAt = Date.now(); }
     q.doneKeys[key] = Date.now();
     q.stats.tasks++;
@@ -450,8 +471,10 @@ window.Quest = (() => {
   function completeStep(taskId, idx) {
     const q = Q(); const t = q.tasks.find(x => x.id === taskId);
     if (!t || !t.steps[idx] || t.steps[idx].done) return;
-    t.steps[idx].done = true; q.stats.steps++;
-    const b = bossFor(t); const dmg = hitBoss(b, 5);
+    t.steps[idx].done = true; q.stats.steps++; t.stepAt = Date.now();
+    const b = bossFor(t), fusedB = t.fused && b && b.taskId === t.id;
+    const dmg = hitBoss(b, fusedB ? stepDmg(b, t) : 5);
+    if (fusedB) queueFx({ b: b.id, k: "hit", n: dmg, m: t.steps[idx].t });
     award("step", "Etapa: " + t.steps[idx].t + " (" + t.title + ")", 6 * (boostOn() ? 2 : 1), 1, { stepOf: t.id, stepIdx: idx, bossId: b ? b.id : "", dmg });
     track("step", 1);
     sfx("tick");
@@ -652,6 +675,18 @@ window.Quest = (() => {
       const noDojo = !sessions.some(s => s.ts >= d0 && s.ts < d1);
       q.bosses.filter(b => !b.defeated).forEach(b => {
         vNorm(b);
+        // v10 · missão-vilão: regenera quando a missão fica parada e ataca perto do prazo
+        const mt = b.taskId && q.tasks.find(t => t.id === b.taskId && !t.done && !t.archived);
+        if (mt) {
+          const M = MODES[(b.cfg || {}).mode] || MODES.normal;
+          const idle = daysBetween(dk(b.lastHit || mt.created), d);
+          if (idle >= M.every && idle % M.every === 0) {
+            const r = Math.min(b.maxHp - b.hp, Math.round(b.maxHp * M.pct / 100));
+            if (r > 0) { b.hp += r; items.push({ ic: "skull", t: `${fmtDay(d)}: "${mt.title}" parada há ${idle} dia${idle > 1 ? "s" : ""} — ${b.name} regenerou +${r} de vida.`, bad: 1 }); b.log.unshift({ ts: Date.now(), t: `${fmtDay(d)} · regenerou +${r} (missão parada)` }); queueFx({ b: b.id, k: "regen", n: r }); }
+            if (M.atkIdle) { dmg += strike(b, d, items); b.struck = d; }
+          }
+          if (mt.due && b.struck !== d) { const left = daysBetween(d, mt.due); if (left >= 0 && left <= M.pre) { dmg += strike(b, d, items); b.struck = d; } }
+        }
         const lt = q.tasks.filter(t => linkedTo(b, t) && lateOn(t, d) > 0).length + missed.filter(t => linkedTo(b, t)).length;
         const add = lt + (b.area === "memoria" ? lateRev + (noDojo ? 1 : 0) : ["estudos", "concursos"].includes(b.area) && b.id === nearestConcurso() ? lateRev : 0);
         if (add > 0) {
@@ -660,7 +695,7 @@ window.Quest = (() => {
           const real = Math.min(cure, b.maxHp - b.hp); b.hp += real;
           if (real) items.push({ ic: "skull", t: `${b.name} se fortaleceu: +${real} HP${b.rage >= 3 ? " e está ENFURECIDO" : ""}.`, bad: 1 });
           if (b.rage >= 3) dmg += 3;
-          dmg += strike(b, d, items);
+          if (b.struck !== d) dmg += strike(b, d, items);
         } else if (b.rage) b.rage = Math.max(0, b.rage - 1);
         const g = evoGain(b, d, missed);
         if (g) { b.evo += g; evolve(b, items); }
@@ -894,12 +929,13 @@ window.Quest = (() => {
   }
   function refreshHud() { if (!root || !root.isConnected) return; const h = U.$(".g-hud", root); if (h) { h.outerHTML = hudHtml(); U.icons(); } }
 
-  const TABS = [["arena", "Batalha", "swords", "#EF4462"], ["mural", "Missões", "list-checks", "#2563EB"], ["trilha", "Trilha", "map", "#16A34A"], ["heroi", "Herói", "shirt", "#7C3AED"], ["chefoes", "Vilões", "skull", "#DC2626"], ["reflexo", "Reflexo", "scan-face", "#DB2777"], ["liga", "Liga", "trophy", "#EAB308"], ["loja", "Loja", "store", "#EA580C"], ["diario", "Diário", "scroll-text", "#0D9488"], ["ajustes", "Ajustes", "settings", "#475569"]];
+  const TABS = [["arena", "Batalha", "swords", "#EF4462"], ["missoes", "Missões", "skull", "#DC2626"], ["trilha", "Trilha", "map", "#16A34A"], ["heroi", "Herói", "shirt", "#7C3AED"], ["reflexo", "Reflexo", "scan-face", "#DB2777"], ["liga", "Liga", "trophy", "#EAB308"], ["loja", "Loja", "store", "#EA580C"], ["diario", "Diário", "scroll-text", "#0D9488"], ["ajustes", "Ajustes", "settings", "#475569"]];
 
   const View = {
     render(el, params = {}) {
       root = el;
       if (params.tab) tab = params.tab;
+      if (tab === "mural" || tab === "chefoes") tab = "missoes";
       runDaily(); hourTick(); payLastWeek(); ensureChallenges(); maybeFlash(); loginChest();
       const q = Q(); save();
       const dueN = dueErrors().length;
@@ -909,10 +945,10 @@ window.Quest = (() => {
         <div id="gBody" class="g-body"></div></div>`;
       U.$$("[data-tab]", el).forEach(b => b.onclick = () => { tab = b.dataset.tab; sfx("click"); View.render(el); });
       const body = U.$("#gBody", el);
-      ({ arena: tabArena, mural: tabBoard, trilha: tabTrail, heroi: tabHero, chefoes: tabBosses, reflexo: tabReflex, liga: tabLeague, loja: tabShop, diario: tabLog, ajustes: tabSettings }[tab] || tabArena)(body);
+      ({ arena: tabArena, missoes: tabMissions, mural: tabBoard, trilha: tabTrail, heroi: tabHero, chefoes: tabBosses, reflexo: tabReflex, liga: tabLeague, loja: tabShop, diario: tabLog, ajustes: tabSettings }[tab] || tabArena)(body);
       U.icons();
       const t = U.$(".g-nav-b.active", el); if (t && t.scrollIntoView) t.scrollIntoView({ block: "nearest", inline: "center" });
-      if (!q.hero.name) createHero(); else if (!q.settings.onboarded) onboarding();
+      if (!q.hero.name) { if (!window.__onb) createHero(); } else if (!q.settings.onboarded) { if (!window.__onb) onboarding(); }
       else if (q.report && !q.report.seen) showReport();
       else if (q.league.last && !q.league.last.seen) showLeagueResult();
       else if (q.lostStreak && q.lostStreak.exp > Date.now() && !q.lostStreak.seen) showStreakRepair();
@@ -990,7 +1026,7 @@ window.Quest = (() => {
     if (!t) {
       box.innerHTML = `<div class="g-card g-card-empty"><div class="g-card-top" style="--c1:#16A34A;--c2:#86EFAC">${Avatar.prop("flag")}</div><div class="g-card-body"><h3>Mural limpo${areaFilter ? " nesta área" : ""}!</h3><p class="muted">Nada pendente agora. Crie uma missão, treine no Dojo ou resgate algo na Loja.</p><div class="row" style="gap:8px;flex-wrap:wrap"><button class="g-btn g-btn-go" data-go="mural"><i data-lucide="plus"></i> Nova missão</button><button class="g-btn g-btn-soft" data-dojo><i data-lucide="brain"></i> Treinar no Dojo</button></div></div></div>`;
       actions.hidden = true;
-      U.$("[data-go]", box).onclick = () => { tab = "mural"; rerender(); };
+      U.$("[data-go]", box).onclick = () => newMission();
       U.$("[data-dojo]", box).onclick = () => App.go("home");
       U.icons(); return;
     }
@@ -1087,8 +1123,8 @@ window.Quest = (() => {
   /* ---------- Missões: criar/editar ---------- */
   function tabBoard(body) {
     const q = Q();
-    const groups = AREAS.map(a => ({ a, ts: q.tasks.filter(t => t.area === a.id && !t.archived) })).filter(g => g.ts.length);
-    const archived = q.tasks.filter(t => t.archived);
+    const groups = AREAS.map(a => ({ a, ts: q.tasks.filter(t => t.area === a.id && !t.archived && !t.fused) })).filter(g => g.ts.length);
+    const archived = q.tasks.filter(t => t.archived && !t.fused);
     body.innerHTML = `
       <div class="g-head"><p>Tudo que você tem para fazer vira missão. Divida as grandes em etapas de 5–15 min. Diárias não feitas tiram vida no dia seguinte.</p><button class="g-btn g-btn-go" id="qNew"><i data-lucide="plus"></i> Nova missão</button></div>
       ${groups.map(({ a, ts }) => `<section class="g-panel g-group" style="--c1:${a.c1}"><div class="g-group-h"><span class="g-group-ic"><i data-lucide="${a.icon}"></i></span><b>${a.name}</b><span class="muted">${ts.length}</span></div>
@@ -1166,24 +1202,50 @@ window.Quest = (() => {
   let wardSlot = "body";
   // Bottom sheet "Editar aparência" (estilo Instagram): prévia + escolhas, cabe na tela do celular
   function editLook(done) {
-    const h = Q().hero, stg = stage();
-    const sw = (list, val, key) => list.map((c, i) => `<button class="g-swatch${val === c ? " active" : ""}" style="background:${key === "skin" ? Avatar.SKIN_SW[i] : c}" data-${key}="${key === "skin" ? i : c}" aria-label="${c}"></button>`).join("");
-    const body = () => `<div class="ig-sheet-prev">${Avatar.hero(h, { stage: stg })}</div>
-      <div class="ig-sheet-fields">
-        <div class="field"><label>Pele</label><div class="g-swatches">${sw(Avatar.SKINS, Avatar.SKINS[h.skin], "skin")}</div></div>
-        <div class="field"><label>Cabelo</label>${App.pills("hair", Avatar.HAIRS, h.hair)}</div>
-        <div class="field"><label>Cor do cabelo</label><div class="g-swatches">${sw(Avatar.HAIRC, h.hairColor, "hc")}</div></div>
+    const q = Q(), h = q.hero, stg = stage();
+    if (!h.colors) h.colors = { body: Avatar.BODYC[0] };
+    const LOOK_TABS = [["corpo", "Corpo"], ["rosto", "Rosto"], ["cabelo", "Cabelo"], ["roupa", "Roupa"]];
+    let lt = "corpo";
+    const sw = (list, val, key, bg) => list.map((c, i) => `<button class="g-swatch${String(val) === String(key === "skin" || key === "eye" ? i : c) ? " active" : ""}" style="background:${bg ? bg[i] : c}" data-${key}="${key === "skin" || key === "eye" ? i : c}" aria-label="${c}"></button>`).join("");
+    const starters = () => Avatar.ITEMS.filter(i => i.slot === "body" && !i.price && !i.req.boss && !i.req.level && (!i.req.fem || Avatar.isFem(h)));
+    const fields = () => {
+      if (lt === "corpo") return `<div class="field"><label>Corpo</label>${App.pills("gender", Avatar.GENDERS, h.gender || "m")}</div>
+        <div class="field"><label>Tom de pele</label><div class="g-swatches">${sw(Avatar.SKINS, h.skin, "skin", Avatar.SKIN_SW)}</div><small class="muted">Os 3 últimos tons são de fantasia.</small></div>`;
+      if (lt === "rosto") return `<div class="field"><label>Cor dos olhos</label><div class="g-swatches">${sw(Avatar.EYEC, +h.eye || 0, "eye")}</div></div>
         <div class="field"><label>Expressão</label>${App.pills("eyes", Avatar.EYES, h.eyes)}</div>
-        <div class="field"><label>Barba</label>${App.pills("beard", Avatar.BEARDS, h.beard)}</div>
-        <div class="field"><label>Cor da roupa</label><div class="g-swatches">${sw(Avatar.BODYC, h.colors.body, "bc")}</div></div>
-      </div><button class="btn btn-primary" data-ok style="width:100%">Concluir</button>`;
-    App.modal(`<div class="ig-sheet"><h3>${Q().hero.name ? "Editar aparência" : "Monte seu herói"}</h3><div data-sheet>${body()}</div></div>`, (m, close) => {
+        ${Avatar.isFem(h) ? "" : `<div class="field"><label>Barba</label>${App.pills("beard", Avatar.BEARDS, h.beard)}</div>`}
+        <div class="field"><label>Acessório</label>${App.pills("acc", Avatar.ACCS, h.acc || "nenhum")}</div>`;
+      if (lt === "cabelo") return `<div class="field"><label>Corte</label>${App.pills("hair", Avatar.HAIRS, h.hair)}</div>
+        <div class="field"><label>Cor do cabelo</label><div class="g-swatches">${sw(Avatar.HAIRC, h.hairColor, "hc")}</div></div>`;
+      const st = starters();
+      return `<div class="field"><label>Roupa</label>${App.pills("outfit", st.map(i => [i.id, i.name]), st.some(i => i.id === h.eq.body) ? h.eq.body : "")}<small class="muted">Roupas especiais ficam no guarda-roupa (loja e chefões).</small></div>
+        <div class="field"><label>Cor da roupa</label><div class="g-swatches">${sw(Avatar.BODYC, h.colors.body, "bc")}</div></div>`;
+    };
+    const body = () => `<div class="ig-sheet-prev">${Avatar.hero(h, { stage: stg })}</div>
+      <div class="v-look-tabs">${LOOK_TABS.map(([k, n]) => `<button type="button" class="${lt === k ? "on" : ""}" data-lt="${k}">${n}</button>`).join("")}<button type="button" data-rand title="Sortear aparência">🎲</button></div>
+      <div class="ig-sheet-fields">${fields()}</div><button class="btn btn-primary" data-ok style="width:100%">Concluir</button>`;
+    App.modal(`<div class="ig-sheet"><h3>${h.name ? "Editar aparência" : "Monte seu herói"}</h3><div data-sheet>${body()}</div></div>`, (m, close) => {
       const bind = () => {
         const box = U.$("[data-sheet]", m);
-        App.bindPills(box, (k, v) => { h[k] = v; redraw(); });
+        App.bindPills(box, (k, v) => {
+          if (k === "outfit") { h.eq.body = v; if (!q.owned.includes(v)) q.owned.push(v); }
+          else if (k === "gender") { h.gender = v; if (v === "f") h.beard = "nenhuma"; else if (Avatar.byId[h.eq.body] && Avatar.byId[h.eq.body].req.fem) h.eq.body = "camisa"; }
+          else h[k] = v;
+          redraw();
+        });
+        U.$$("[data-lt]", box).forEach(b => b.onclick = () => { lt = b.dataset.lt; redraw(); });
         U.$$("[data-skin]", box).forEach(b => b.onclick = () => { h.skin = +b.dataset.skin; redraw(); });
+        U.$$("[data-eye]", box).forEach(b => b.onclick = () => { h.eye = +b.dataset.eye; redraw(); });
         U.$$("[data-hc]", box).forEach(b => b.onclick = () => { h.hairColor = b.dataset.hc; redraw(); });
         U.$$("[data-bc]", box).forEach(b => b.onclick = () => { h.colors.body = b.dataset.bc; redraw(); });
+        U.$("[data-rand]", box).onclick = () => {
+          const r = a => a[Math.floor(Math.random() * a.length)];
+          h.skin = Math.floor(Math.random() * 7); h.eye = Math.floor(Math.random() * 5); h.hair = r(Avatar.HAIRS)[0]; h.hairColor = r(Avatar.HAIRC.slice(0, 10)); h.eyes = r(Avatar.EYES)[0];
+          h.acc = Math.random() < 0.3 ? r(Avatar.ACCS.slice(1))[0] : "nenhum"; h.colors.body = r(Avatar.BODYC);
+          if (!Avatar.isFem(h)) h.beard = Math.random() < 0.35 ? r(Avatar.BEARDS.slice(1))[0] : "nenhuma";
+          const o = r(starters()).id; h.eq.body = o; if (!q.owned.includes(o)) q.owned.push(o);
+          redraw();
+        };
         U.$("[data-ok]", box).onclick = () => { close(); done && done(); };
       };
       const redraw = () => { save(); const box = U.$("[data-sheet]", m), f0 = box.querySelector(".ig-sheet-fields"), y = f0 ? f0.scrollTop : 0; box.innerHTML = body(); const f = box.querySelector(".ig-sheet-fields"); if (f) f.scrollTop = y; bind(); sfx("tick"); };
@@ -1192,7 +1254,7 @@ window.Quest = (() => {
   }
   function tabHero(body) {
     const q = Q(), h = q.hero, L = levelInfo(), stg = stage();
-    const items = Avatar.ITEMS.filter(i => i.slot === wardSlot);
+    const items = Avatar.ITEMS.filter(i => i.slot === wardSlot && (!i.req.fem || Avatar.isFem(h)));
     const sw = (list, val, key) => list.map(c => `<button class="g-swatch${val === c ? " active" : ""}" style="background:${c}" data-${key}="${c}" aria-label="${c}"></button>`).join("");
     body.innerHTML = `
       <section class="ig-profile">
@@ -1254,8 +1316,8 @@ window.Quest = (() => {
   function tabBosses(body) {
     const q = Q();
     body.innerHTML = `<div class="g-head"><p>Vilões são as suas pendências. Cada um tem <b>força</b>, <b>nível</b>, <b>ataque</b> e <b>golpes</b>. Missões ligadas a ele tiram vida dele; missões atrasadas fazem ele <b>evoluir</b> e usar golpes contra você. Quanto maior a força e o nível, mais rápido ele cresce.</p><button class="g-btn g-btn-go" id="bNew"><i data-lucide="plus"></i> Novo vilão</button></div>
-      ${q.bosses.length ? "" : `<section class="g-panel v-empty">${Avatar.boss({ kind: "hydra" }, { state: "idle" })}<b>Nenhum vilão ainda</b><p class="muted">Crie o primeiro: dê o nome de uma grande pendência (uma prova, um projeto, uma dívida) e escolha a força dele.</p></section>`}
-      <div class="g-boss-grid">${q.bosses.map(b => {
+      ${q.bosses.some(b => !b.taskId) ? "" : `<section class="g-panel v-empty">${Avatar.boss({ kind: "hydra" }, { state: "idle" })}<b>Nenhum vilão ainda</b><p class="muted">Crie o primeiro: dê o nome de uma grande pendência (uma prova, um projeto, uma dívida) e escolha a força dele.</p></section>`}
+      <div class="g-boss-grid">${q.bosses.filter(b => !b.taskId).map(b => {
         vNorm(b);
         const pct = b.hp / b.maxHp, dd = daysTo(b.date), ph = b.phases && b.phases.length ? b.phases[Math.min(b.phases.length - 1, Math.floor((1 - pct) * b.phases.length))] : "";
         const linked = q.tasks.filter(t => linkedTo(b, t)).length, lateN = q.tasks.filter(t => linkedTo(b, t) && lateOn(t, dk(Date.now())) > 0).length;
@@ -1315,6 +1377,188 @@ window.Quest = (() => {
         save(); close(); sfx("ok"); rerender(); App.refreshBadges();
       };
     });
+  }
+
+  /* ================= v10 · MISSÃO = VILÃO ================= */
+  const tierForSteps = n => n <= 3 ? "fraco" : n <= 6 ? "medio" : n <= 10 ? "forte" : "lendario";
+  const missionOf = b => b && b.taskId ? Q().tasks.find(t => t.id === b.taskId) : null;
+  const fusedBosses = () => Q().bosses.filter(b => b.taskId);
+  function createMission(o) {
+    const q = Q(), steps = (o.steps || []).map(s => String(s).trim()).filter(Boolean);
+    const tier = TIERS[o.tier] ? o.tier : tierForSteps(steps.length), T0 = TIERS[tier];
+    const area = o.area || (AREAS.find(a => a.id === "memoria") || AREAS[0] || {}).id || "pessoal";
+    const diff = o.diff || Math.min(4, 1 + Math.ceil(steps.length / 3));
+    const t = { ...T(o.title, area, "unica", diff, { steps }), fused: true, due: o.due || "", at: o.at || "", tech: o.tech || "", notes: o.notes || "", starter: !!o.starter };
+    const maxHp = Math.max(50, +o.maxHp || T0.hp);
+    const b = { id: uid(), name: o.name || "Vilão de " + o.title, area, kind: o.kind || "hydra", color: o.color || T0.c, tier, lvl: 1, atk: T0.atk, moves: defMoves(tier), maxHp, hp: maxHp, date: o.due || "", phases: [], loot: o.loot || [], defeated: null, custom: true, rage: 0, evo: 0, log: [], taskId: t.id, cfg: { mode: MODES[o.mode] ? o.mode : "normal" }, lastHit: Date.now(), tech: o.tech || "" };
+    t.bossId = b.id;
+    q.tasks.push(t); q.bosses.push(b);
+    if (!q.target || !q.bosses.some(x => x.id === q.target && !x.defeated)) q.target = b.id;
+    save();
+    return { t, b };
+  }
+  const techName = id => { try { return window.Academy && Academy.tech(id) ? Academy.tech(id).name : ""; } catch (e) { return ""; } };
+  const finisher = b => { try { return (window.Academy && Academy.finisher(b.tech)) || "Golpe Final da Memória"; } catch (e) { return "Golpe Final da Memória"; } };
+  function fatality(b) {
+    const t = missionOf(b), xp = 120 + (t ? t.steps.length * 15 : 0) + Math.round(b.maxHp / 20), coins = 40 + Math.round(b.maxHp / 25);
+    award("boss", "FATALITY: " + b.name, xp, coins, { bossId: b.id });
+    grantChest(b.tier === "lendario" ? "omega" : b.tier === "forte" ? "ouro" : "prata", "Fatality: " + b.name);
+    sfx("nivel"); save();
+    App.modal(`<div class="v-fatal"><div class="v-fatal-sky" style="--bc:${b.color}"></div>
+      <div class="v-fatal-stage"><div class="v-fatal-hero">${heroArt({ pose: "attack", noBg: true, face: "side" })}</div><div class="v-fatal-mon">${Avatar.boss(b, { state: "idle" })}<i class="v-fatal-slash"></i></div></div>
+      <div class="v-fatal-word" aria-hidden="true">FATALITY</div>
+      <h2>${U.esc(finisher(b))}!</h2><p class="muted">${U.esc(b.name)} foi derrotado: <b>${U.esc(t ? t.title : "")}</b> está concluída.</p>
+      <p class="g-cele-gain">+${xp} XP · +${coins} ${U.esc(cur())} · Baú ${b.tier === "lendario" ? "Ômega" : b.tier === "forte" ? "de ouro" : "de prata"}</p>
+      <div class="row" style="gap:8px;justify-content:center;flex-wrap:wrap"><button class="g-btn g-btn-soft" data-new><i data-lucide="plus"></i> Próxima missão</button><button class="g-btn g-btn-go" data-x>Glória!</button></div></div>`, (m, close) => {
+      m.closest(".modal-backdrop").classList.add("v-fatal-bg");
+      setTimeout(() => (m.querySelector(".v-fatal") || m).classList.add("go"), 30);
+      setTimeout(() => { sfx("golpe"); fx(true); }, 650);
+      m.querySelector("[data-x]").onclick = () => { close(); rerender(); };
+      m.querySelector("[data-new]").onclick = () => { close(); newMission(); };
+    });
+  }
+
+  /* Assistente: criar/editar missão-vilão em 4 passos */
+  const PRAZOS = [["0", "Hoje"], ["1", "Amanhã"], ["3", "3 dias"], ["7", "1 semana"], ["14", "2 semanas"], ["", "Sem prazo"]];
+  function newMission(id, preset = {}) {
+    const q = Q(), b0 = id ? q.bosses.find(x => x.id === id) : null, t0 = missionOf(b0);
+    const st = {
+      title: t0 ? t0.title : preset.title || "", cat: preset.cat || "", tech: (t0 && t0.tech) || preset.tech || "",
+      steps: t0 ? t0.steps.map(s => s.t) : (preset.steps || []), due: t0 ? t0.due : preset.due || "", at: t0 ? t0.at || "" : "",
+      name: b0 ? b0.name : preset.name || "", kind: b0 ? Avatar.monKey(b0) : preset.kind || Avatar.MONSTERS[Math.floor(Math.random() * Avatar.MONSTERS.length)][0],
+      color: b0 ? b0.color : preset.color || "#7C3AED", tier: b0 ? b0.tier : preset.tier || "", mode: b0 ? (b0.cfg || {}).mode || "normal" : preset.mode || "normal",
+      area: t0 ? t0.area : preset.area || (AREAS.find(a => a.id === "memoria") || AREAS[0] || {}).id, page: 0
+    };
+    const CATS = (window.Academy && Academy.CATS) || [];
+    const PAGES = ["O quê", "Etapas", "Prazo e ritmo", "Vilão"];
+    const tierNow = () => st.tier || tierForSteps(st.steps.length);
+    const preview = () => { const T0 = TIERS[tierNow()], n = st.steps.length, hp = b0 ? b0.maxHp : T0.hp; return `<div class="v-wiz-prev" style="--bc:${st.color}"><div class="v-wiz-mon">${Avatar.boss({ kind: st.kind, color: st.color }, { state: "idle" })}</div><div><b>${U.esc(st.name || "Seu vilão")}</b><small>${T0.n} · vida ${hp} · ${n ? `cada etapa ≈ −${Math.round(hp / (n + 1))}` : "sem etapas: um golpe só"} · conclusão = <em>FATALITY</em></small><small>${MODES[st.mode].n}: ${MODES[st.mode].d}</small></div></div>`; };
+    const page = () => {
+      if (st.page === 0) return `<div class="field"><label>O que você quer memorizar ou concluir?</label><input id="wT" maxlength="80" value="${U.esc(st.title)}" placeholder="Ex.: Memorizar os 10 primeiros artigos da Constituição"></div>
+        <div class="field"><label>Tipo</label><div class="v-cats">${CATS.map(c => `<button type="button" class="v-cat${st.cat === c.id ? " active" : ""}" data-cat="${c.id}">${Art.icon(c.ic)}<span>${c.n}</span></button>`).join("")}</div></div>
+        ${st.tech && techName(st.tech) ? `<div class="v-tech-tip">${Art.icon("book")}<span>Técnica sugerida: <b>${U.esc(techName(st.tech))}</b>. <button type="button" class="v-link" data-tech="${st.tech}">Ver como fazer</button></span></div>` : ""}
+        <div class="field"><label>Área</label><select id="wA">${AREAS.map(a => `<option value="${a.id}" ${a.id === st.area ? "selected" : ""}>${U.esc(a.name)}</option>`).join("")}</select></div>`;
+      if (st.page === 1) return `<p class="muted">Cada etapa concluída é um golpe no vilão. A última etapa (ou concluir a missão) é o <b>fatality</b>. Etapas de 5 a 15 minutos funcionam melhor.</p>
+        <div class="field"><label>Etapas (uma por linha) · <b id="wN">${st.steps.length}</b></label><textarea id="wS" rows="7" placeholder="Escolher 10 lugares da casa&#10;Criar uma imagem para cada item&#10;Revisar de trás para frente">${U.esc(st.steps.join("\n"))}</textarea></div>
+        <button type="button" class="btn btn-sm" id="wSug">${Art.icon("crystal")} Sugerir etapas pela técnica</button>`;
+      if (st.page === 2) return `<div class="field"><label>Data-limite</label><div class="pills" id="wQuick">${PRAZOS.map(([v, l]) => `<button type="button" data-days="${v}">${l}</button>`).join("")}</div><input id="wD" type="date" value="${st.due}" style="margin-top:8px"></div>
+        <div class="field"><label>Horário (opcional)</label><input id="wH" type="time" value="${st.at}"><small class="muted">Com horário, cada hora de atraso no dia alimenta a evolução do vilão.</small></div>
+        <div class="field"><label>Ritmo do vilão</label>${App.pills("mode", Object.entries(MODES).map(([k, m]) => [k, m.n]), st.mode)}<small class="muted" id="wMd">${MODES[st.mode].d}</small></div>`;
+      return `<div class="field"><label>Nome do vilão</label><input id="wB" maxlength="40" value="${U.esc(st.name)}" placeholder="${U.esc(suggestName())}"></div>
+        <div class="field"><label>Força</label>${App.pills("tier", [["", "Automática"], ...Object.entries(TIERS).map(([k, t]) => [k, t.n])], st.tier)}<small class="muted">Automática: pela quantidade de etapas.</small></div>
+        <div class="field"><label>Aparência</label><div class="g-mon-pick">${Avatar.MONSTERS.map(([k, n]) => `<button type="button" class="g-mon-opt${k === st.kind ? " active" : ""}" data-kind="${k}" title="${U.esc(n)}">${Avatar.boss({ kind: k, color: st.color }, { state: "idle" })}</button>`).join("")}</div></div>
+        <div class="field"><label>Cor da aura</label><input id="wC" type="color" value="${st.color}"></div>`;
+    };
+    const suggestName = () => { const m = (Avatar.MONSTERS.find(x => x[0] === st.kind) || [0, "Vilão"])[1]; const w = (st.title || "").split(/\s+/).filter(x => x.length > 3).slice(-1)[0] || "Esquecimento"; return `${m} ${/^[aeiouáéíóú]/i.test(w) ? "do" : "do"} ${w.replace(/[^\p{L}\p{N}-]/gu, "")}`; };
+    const read = m => {
+      const g = s => U.$(s, m);
+      if (g("#wT")) st.title = g("#wT").value.trim();
+      if (g("#wA")) st.area = g("#wA").value;
+      if (g("#wS")) st.steps = g("#wS").value.split("\n").map(s => s.trim()).filter(Boolean);
+      if (g("#wD")) st.due = g("#wD").value;
+      if (g("#wH")) st.at = g("#wH").value;
+      if (g("#wB")) st.name = g("#wB").value.trim();
+      if (g("#wC")) st.color = g("#wC").value;
+    };
+    App.modal(`<div class="v-wiz"><div class="v-wiz-top"><h3>${b0 ? "Editar missão-vilão" : "Nova missão-vilão"}</h3><button class="icon-btn" data-x aria-label="Fechar"><i data-lucide="x"></i></button></div><div class="v-wiz-steps"></div><div data-prev></div><div class="v-wiz-body"></div>
+      <div class="v-wiz-foot">${b0 ? `<button class="btn btn-danger" data-del><i data-lucide="trash-2"></i></button>` : ""}<button class="btn" data-back>Voltar</button><button class="g-btn g-btn-go" data-next>Próximo</button></div></div>`, (m, close) => {
+      m.classList.add("is-sheet", "is-full");
+      const draw = () => {
+        U.$(".v-wiz-steps", m).innerHTML = PAGES.map((p, i) => `<button type="button" class="${i === st.page ? "on" : i < st.page ? "ok" : ""}" data-pg="${i}"><b>${i + 1}</b><span>${p}</span></button>`).join("");
+        U.$("[data-prev]", m).innerHTML = preview();
+        U.$(".v-wiz-body", m).innerHTML = page();
+        U.$("[data-back]", m).style.visibility = st.page ? "visible" : "hidden";
+        U.$("[data-next]", m).innerHTML = st.page === 3 ? `<i data-lucide="swords"></i> ${b0 ? "Salvar" : "Invocar vilão"}` : "Próximo";
+        U.icons(m); bind();
+      };
+      const bind = () => {
+        U.$$("[data-pg]", m).forEach(x => x.onclick = () => { read(m); if (+x.dataset.pg > 0 && !st.title) return U.toast("Escreva primeiro o que você quer fazer."); st.page = +x.dataset.pg; draw(); });
+        U.$$("[data-cat]", m).forEach(x => x.onclick = () => { read(m); st.cat = x.dataset.cat; const s = window.Academy && Academy.suggest(st.cat, st.title); if (s) { st.tech = s.tech; if (!st.steps.length) st.steps = s.steps; if (s.mode && !b0) st.mode = s.mode; } sfx("click"); draw(); });
+        U.$$("[data-tech]", m).forEach(x => x.onclick = () => window.Academy && Academy.open(x.dataset.tech));
+        const sg = U.$("#wSug", m); if (sg) sg.onclick = () => { const s = window.Academy && Academy.suggest(st.cat || "outro", st.title); if (s) { st.steps = s.steps; st.tech = st.tech || s.tech; draw(); } };
+        const ta = U.$("#wS", m); if (ta) ta.oninput = () => { read(m); U.$("#wN", m).textContent = st.steps.length; U.$("[data-prev]", m).innerHTML = preview(); };
+        U.$$("[data-days]", m).forEach(x => x.onclick = () => { st.due = x.dataset.days === "" ? "" : addDays(dk(Date.now()), +x.dataset.days); U.$("#wD", m).value = st.due; });
+        App.bindPills(m, (k, v) => { read(m); if (k === "mode") { st.mode = v; U.$("#wMd", m).textContent = MODES[v].d; } if (k === "tier") st.tier = v; U.$("[data-prev]", m).innerHTML = preview(); });
+        U.$$("[data-kind]", m).forEach(x => x.onclick = () => { st.kind = x.dataset.kind; U.$$("[data-kind]", m).forEach(y => y.classList.toggle("active", y === x)); U.$("[data-prev]", m).innerHTML = preview(); const bn = U.$("#wB", m); if (bn) bn.placeholder = suggestName(); sfx("click"); });
+        const wc = U.$("#wC", m); if (wc) wc.oninput = () => { st.color = wc.value; U.$("[data-prev]", m).innerHTML = preview(); };
+        const wt = U.$("#wT", m); if (wt) { wt.oninput = () => { st.title = wt.value; }; setTimeout(() => !st.title && wt.focus(), 60); }
+      };
+      U.$("[data-x]", m).onclick = close;
+      U.$("[data-back]", m).onclick = () => { read(m); st.page = Math.max(0, st.page - 1); draw(); };
+      U.$("[data-next]", m).onclick = () => {
+        read(m);
+        if (!st.title) return U.toast("Escreva o que você quer memorizar ou concluir.");
+        if (st.page < 3) { st.page++; draw(); return; }
+        const name = st.name || suggestName();
+        if (b0 && t0) {
+          const old = t0.steps;
+          t0.title = st.title; t0.area = st.area; t0.due = st.due; t0.at = st.at; t0.tech = st.tech;
+          t0.steps = st.steps.map(s => ({ t: s, done: !!(old.find(o => o.t === s) || {}).done }));
+          const tier = tierNow(); Object.assign(b0, { name, kind: st.kind, color: st.color, area: st.area, date: st.due, tech: st.tech, cfg: { mode: st.mode } });
+          if (tier !== b0.tier) { const lost = b0.maxHp - b0.hp; b0.tier = tier; b0.maxHp = TIERS[tier].hp; b0.hp = Math.max(1, b0.maxHp - lost); b0.moves = defMoves(tier); b0.atk = TIERS[tier].atk; }
+          save(); close(); sfx("ok"); rerender(); return;
+        }
+        const r = createMission({ title: st.title, steps: st.steps, due: st.due, at: st.at, tier: st.tier, mode: st.mode, name, kind: st.kind, color: st.color, tech: st.tech, area: st.area });
+        close(); sfx("nivel"); summon(r.b);
+      };
+      const del = U.$("[data-del]", m);
+      if (del) del.onclick = () => { if (!del.dataset.sure) { del.dataset.sure = 1; del.textContent = "Confirmar exclusão"; return; } q.tasks = q.tasks.filter(x => x.id !== b0.taskId); q.bosses = q.bosses.filter(x => x.id !== b0.id); save(); close(); rerender(); };
+      draw();
+    });
+  }
+  function summon(b) {
+    const t = missionOf(b);
+    App.modal(`<div class="g-cele v-summon"><div class="v-summon-mon" style="--bc:${b.color}">${Avatar.boss(b, { state: "rage" })}</div><h2>${U.esc(b.name)} apareceu!</h2>
+      <p class="muted">Missão: <b>${U.esc(t.title)}</b>. ${t.steps.length ? `${t.steps.length} etapa${t.steps.length > 1 ? "s" : ""} até o fatality.` : "Conclua para dar o golpe final."}${t.due ? ` Prazo: ${t.due.split("-").reverse().join("/")}.` : ""}</p>
+      <p class="v-summon-mode">${U.esc(MODES[(b.cfg || {}).mode || "normal"].d)}</p>
+      <div class="row" style="gap:8px;justify-content:center;flex-wrap:wrap">${b.tech && techName(b.tech) ? `<button class="g-btn g-btn-soft" data-tech>${Art.icon("book")} Como fazer</button>` : ""}<button class="g-btn g-btn-go" data-x><i data-lucide="swords"></i> Para a batalha</button></div></div>`, (m, close) => {
+      const tb = m.querySelector("[data-tech]"); if (tb) tb.onclick = () => { close(); Academy.open(b.tech); };
+      m.querySelector("[data-x]").onclick = () => { close(); App.go("quest", { tab: "missoes" }); };
+    });
+  }
+
+  /* Aba Missões: missões-vilão no topo, depois hábitos e vilões clássicos */
+  function missionCard(b) {
+    const t = missionOf(b), q = Q(); if (!t) return "";
+    const pct = b.hp / b.maxHp, n = t.steps.length, done = t.steps.filter(s => s.done).length, dd = daysTo(t.due), M = MODES[(b.cfg || {}).mode] || MODES.normal;
+    const idle = Math.max(0, Math.round((dayStart(dk(Date.now())) - dayStart(dk(b.lastHit || t.created))) / DAY));
+    const regenIn = Math.max(0, M.every - idle), nextDmg = Math.round(b.hp / (Math.max(0, n - done) + 1));
+    return `<section class="g-panel v-mis${b.defeated ? " defeated" : ""}${pct <= 0.25 && !b.defeated ? " v-final" : ""}" style="--bc:${b.color}" data-mis="${b.id}">
+      <div class="v-mis-top"><div class="v-mis-art" style="--vsc:${vScale(b)}">${Avatar.boss(b, { state: b.defeated ? "dead" : (b.rage || 0) >= 3 ? "rage" : "idle" })}<span class="v-badge" style="--tc:${TIERS[b.tier].c}">Nv ${b.lvl}${vStars(b) ? " " + vStars(b) : ""}</span></div>
+        <div class="v-mis-info"><small class="v-mis-kicker">${U.esc(b.name)}</small><b>${U.esc(t.title)}</b>
+          <div class="g-bar g-bar-boss"><i style="width:${pct * 100}%"></i><span>${b.hp}/${b.maxHp}</span></div>
+          <div class="v-mis-meta">${t.due ? `<span class="${dd < 0 ? "bad" : dd <= 1 ? "warn" : ""}">${Art.icon("torch")}${dd < 0 ? "prazo vencido" : dd === 0 ? "prazo hoje" : dd === 1 ? "amanhã" : dd + " dias"}</span>` : `<span>${Art.icon("torch")}sem prazo</span>`}<span>${M.n}</span>${!b.defeated ? `<span class="${regenIn <= 0 ? "bad" : ""}">${regenIn <= 0 ? "regenerando" : `regenera em ${regenIn}d se parar`}</span>` : ""}${b.tech && techName(b.tech) ? `<button type="button" class="v-link" data-tech="${b.tech}">${U.esc(techName(b.tech))}</button>` : ""}</div></div></div>
+      ${n ? `<div class="v-mis-prog"><i style="width:${done / n * 100}%"></i></div><ol class="v-mis-steps">${t.steps.map((s, i) => `<li class="${s.done ? "ok" : ""}"><button type="button" data-mstep="${i}" ${s.done || b.defeated ? "disabled" : ""}><i data-lucide="${s.done ? "check" : "circle"}"></i></button><span>${U.esc(s.t)}</span>${!s.done && !b.defeated && i === t.steps.findIndex(x => !x.done) ? `<em>−${nextDmg}${i === n - 1 ? " · fatality" : ""}</em>` : ""}</li>`).join("")}</ol>` : ""}
+      <div class="v-mis-act">${!b.defeated ? `<button class="g-btn g-btn-go g-btn-sm" data-fatal><i data-lucide="swords"></i> ${done === n || !n ? "Fatality" : "Concluir tudo"}</button><button class="g-btn g-btn-soft g-btn-sm" data-focus><i data-lucide="timer"></i> Foco</button>` : `<small>Derrotado em ${new Date(b.defeated).toLocaleDateString("pt-BR")}</small>`}<button class="g-btn g-btn-soft g-btn-sm" data-medit aria-label="Editar"><i data-lucide="pencil"></i></button></div>
+      ${b.log.length ? `<details class="v-log"><summary>Últimas ações do vilão</summary><ul>${b.log.slice(0, 5).map(l => `<li>${U.esc(l.t)}</li>`).join("")}</ul></details>` : ""}</section>`;
+  }
+  function tabMissions(body) {
+    const q = Q(), live = fusedBosses().filter(b => !b.defeated && missionOf(b)), dead = fusedBosses().filter(b => b.defeated && missionOf(b));
+    body.innerHTML = `<div class="g-head"><p><b>Cada missão é um vilão.</b> Etapas concluídas tiram vida dele; concluir a missão é o <b>fatality</b>. Se a missão fica parada, ele se regenera e ataca. Perto do prazo, ataca mais.</p>
+      <div class="row" style="gap:8px;flex-wrap:wrap"><button class="g-btn g-btn-go" id="mNew"><i data-lucide="plus"></i> Nova missão-vilão</button><button class="g-btn g-btn-soft" id="mHab"><i data-lucide="repeat"></i> Hábito diário</button></div></div>
+      ${live.length ? `<div class="v-mis-list">${live.sort((a, b) => (daysTo(missionOf(a).due) ?? 999) - (daysTo(missionOf(b).due) ?? 999)).map(missionCard).join("")}</div>` : `<section class="g-panel v-empty">${Avatar.boss({ kind: "hydra" }, { state: "idle" })}<b>Nenhuma missão-vilão ativa</b><p class="muted">Diga o que quer memorizar ou concluir, divida em etapas e escolha o prazo. O vilão nasce da missão.</p></section>`}
+      <div id="mHabits"></div><div id="mClassic"></div>
+      ${dead.length ? `<details class="g-panel g-group"><summary><b>Derrotados (${dead.length})</b></summary><div class="v-mis-list">${dead.slice(-12).reverse().map(missionCard).join("")}</div></details>` : ""}`;
+    U.$("#mNew", body).onclick = () => newMission();
+    U.$("#mHab", body).onclick = () => editTask(null);
+    U.$$("[data-mis]", body).forEach(card => {
+      const b = q.bosses.find(x => x.id === card.dataset.mis), t = missionOf(b);
+      U.$$("[data-mstep]", card).forEach(x => x.onclick = () => {
+        const i = +x.dataset.mstep; if (!t.steps[i] || t.steps[i].done) return;
+        const art = U.$(".v-mis-art", card), before = b.hp;
+        completeStep(t.id, i);
+        if (!t.done) { art.classList.remove("v-hit"); void art.offsetWidth; art.classList.add("v-hit"); const r = art.getBoundingClientRect(); floatText(r.left + r.width / 2, r.top + 10, `−${before - b.hp}`, "g-float-dmg"); sfx("golpe"); q.vfx = (q.vfx || []).filter(e => !(e.b === b.id && e.k === "hit")); save(); setTimeout(rerender, 650); }
+      });
+      const fa = U.$("[data-fatal]", card); if (fa) fa.onclick = () => { const r = complete(t.id); if (r) { rerender(); } };
+      const fo = U.$("[data-focus]", card); if (fo) fo.onclick = () => focusMode(t.id);
+      U.$("[data-medit]", card).onclick = () => newMission(b.id);
+      U.$$("[data-tech]", card).forEach(x => x.onclick = () => Academy.open(x.dataset.tech));
+    });
+    // hábitos (diárias/semanais e missões avulsas) reaproveitam o mural
+    const hab = U.$("#mHabits", body), keep = q.tasks.filter(t => !t.fused);
+    if (keep.length) { const box = document.createElement("div"); tabBoard(box); const head = box.querySelector(".g-head"); if (head) head.innerHTML = `<p><b>Hábitos e tarefas avulsas.</b> Diárias não feitas tiram vida no dia seguinte e alimentam o vilão da área.</p>`; hab.append(...box.childNodes); }
+    const classic = q.bosses.filter(b => !b.taskId);
+    if (classic.length) { const box = document.createElement("div"); tabBosses(box); const head = box.querySelector(".g-head"); if (head) head.innerHTML = `<p><b>Vilões clássicos</b> (criados antes da v10): continuam valendo pela área.</p>`; U.$("#mClassic", body).append(...box.childNodes); }
   }
 
   /* ---------- Reflexo ---------- */
@@ -1587,7 +1831,7 @@ window.Quest = (() => {
       <button class="g-btn g-btn-go" data-x>Bora!</button></div>`, (m, close) => { m.querySelector("[data-x]").onclick = () => { close(); rerender(); }; });
   }
 
-  return { View, Q, LEGACY_AREAS, createHero, hourTick, dueAt, lateHours, dojoBoss, setDojoTarget, feedHit, vForecast, linkedTo, lateOn, evoNeed, editTask: id => editTask(id), editBoss: id => editBoss(id), TIERS, onDojo, levelInfo, titleFor, streak, streakMult, pending, hud: hudHtml, dueErrors, complete, reverse, award, rivals, weekKey, isDone, AREAS, runDaily, leagueTable, grantChest, _test: { addDays, dayMet, rollLoot, settleLeague } };
+  return { View, Q, LEGACY_AREAS, createHero, completeStep, newMission, createMission, missionOf, MODES, stepDmg, fatality, editLook: d => editLook(d), sfx, hourTick, dueAt, lateHours, dojoBoss, setDojoTarget, feedHit, vForecast, linkedTo, lateOn, evoNeed, editTask: id => editTask(id), editBoss: id => editBoss(id), TIERS, onDojo, levelInfo, titleFor, streak, streakMult, pending, hud: hudHtml, dueErrors, complete, reverse, award, rivals, weekKey, isDone, AREAS, runDaily, leagueTable, grantChest, _test: { addDays, dayMet, rollLoot, settleLeague } };
 })();
 
 /* ================= LIGAÇÕES COM O DOJO ================= */

@@ -14,18 +14,26 @@ window.Art = window.Avatar = (() => {
   const L = n => url(P + "hero/" + n + ".webp");
 
   // Valores guardados no save (v5/v6) — mantidos para compatibilidade; o índice escolhe a camada pixel.
-  const SKINS = ["#FBE0CC", "#F3C49B", "#DDA06F", "#B8723F", "#8E5232", "#62391F"];
-  const HAIRC = ["#2A1E1B", "#5A3420", "#8A5530", "#C77A3A", "#E8C26A", "#EDEBE6", "#E5484D", "#3B82F6"];
+  // v10: +4 tons de pele (2 naturais e 2 fantasia), +6 cores de cabelo, cor dos olhos, acessórios e corpo feminino
+  const SKINS = ["#FBE0CC", "#F3C49B", "#DDA06F", "#B8723F", "#8E5232", "#62391F", "#C9A086", "#C8B6E2", "#7FA7D9", "#8FBF7F"];
+  const HAIRC = ["#2A1E1B", "#5A3420", "#8A5530", "#C77A3A", "#E8C26A", "#EDEBE6", "#E5484D", "#3B82F6", "#F4ECD2", "#9CA3AF", "#F472B6", "#9333EA", "#22C55E", "#A0703F"];
   const BODYC = ["#3B82F6", "#14B8A6", "#F59E0B", "#8B5CF6", "#EF4462", "#475569", "#22C55E", "#F8FAFC"];
-  const SKIN_SW = ["#F9D5BA", "#E0A97C", "#C58E5E", "#A86B3C", "#7A4A2A", "#4A2E1D"];
-  const HAIRS = [["curto", "Curto"], ["topete", "Topete"], ["raspado", "Raspado"], ["cacheado", "Cacheado"], ["moicano", "Moicano"], ["longo", "Longo"], ["coque", "Coque"], ["careca", "Careca"]];
-  const EYES = [["normal", "Normal"], ["determinado", "Determinado"], ["feliz", "Feliz"], ["sereno", "Sereno"]];
+  const SKIN_SW = ["#F9D5BA", "#E0A97C", "#C58E5E", "#A86B3C", "#7A4A2A", "#4A2E1D", "#B98B72", "#BFA8E0", "#7DA2D6", "#86B776"];
+  const EYEC = ["#6B4226", "#3B82F6", "#16A34A", "#94A3B8", "#D97706"];
+  const EYEC_N = ["Castanhos", "Azuis", "Verdes", "Cinza", "Âmbar"];
+  const GENDERS = [["m", "Masculino"], ["f", "Feminino"]];
+  const ACCS = [["nenhum", "Nenhum"], ["oculos", "Óculos"], ["redondo", "Óculos redondos"], ["sol", "Óculos escuros"], ["brincos", "Brincos"], ["tapa_olho", "Tapa-olho"], ["monoculo", "Monóculo"]];
+  const HAIRS = [["curto", "Curto"], ["topete", "Topete"], ["raspado", "Raspado"], ["cacheado", "Cacheado"], ["moicano", "Moicano"], ["longo", "Longo"], ["coque", "Coque"], ["careca", "Careca"],
+    ["rabo", "Rabo de cavalo"], ["afro", "Black power"], ["trancas", "Trança"], ["chanel", "Chanel"], ["chiquinhas", "Maria-chiquinha"], ["dread", "Dreads"], ["espetado", "Espetado"],
+    ["ondulado", "Ondulado"], ["pixie", "Pixie"], ["princesa", "Bem longo"], ["franja", "Franja"], ["cachos", "Cachos longos"], ["coque_alto", "Coque alto"], ["twist", "Twists"]];
+  const EYES = [["normal", "Normal"], ["determinado", "Determinado"], ["feliz", "Feliz"], ["sereno", "Sereno"], ["surpreso", "Surpreso"], ["corado", "Corado"]];
   const BEARDS = [["nenhuma", "Sem barba"], ["cavanhaque", "Cavanhaque"], ["bigode", "Bigode"], ["cheia", "Barba cheia"]];
 
   const R = { comum: "Comum", raro: "Raro", epico: "Épico", lendario: "Lendário" };
   const SLOTS = { body: "Roupa", head: "Cabeça", hand: "Arma", offhand: "Escudo", cape: "Capa", pet: "Companheiro", bg: "Cenário", aura: "Aura" };
   const ITEMS = [
     ["camisa", "body", "Camiseta e calça", "comum", 0], ["moletom", "body", "Moletom de estudo", "comum", 60],
+    ["regata", "body", "Regata e calça", "comum", 0], ["vestido", "body", "Vestido", "comum", 0, { fem: 1 }], ["saia", "body", "Blusa e saia", "comum", 0, { fem: 1 }],
     ["kimono", "body", "Kimono do Dojo", "raro", 120], ["terno", "body", "Terno de advogado", "raro", 180],
     ["ninja", "body", "Traje ninja", "raro", 250], ["manto_mago", "body", "Manto do mnemonista", "epico", 350],
     ["armadura", "body", "Armadura de placas", "epico", 400],
@@ -79,20 +87,24 @@ window.Art = window.Avatar = (() => {
   const AURA = { aura_azul: "#38BDF8", aura_roxa: "#C084FC", aura_dourada: "#FACC15" };
 
   const idx = (list, v, d = 0) => { const i = list.indexOf(v); return i < 0 ? d : i; };
-  const OUTFIT_COLORED = { camisa: 1, moletom: 1 };
+  const OUTFIT_COLORED = { camisa: 1, moletom: 1, regata: 1, vestido: 1, saia: 1 };
+  const isFem = h => h && h.gender === "f";
 
   /* Ordem das camadas (de trás para frente) */
   function layers(h = {}) {
-    const eq = h.eq || {}, sk = Math.min(5, Math.max(0, h.skin ?? 1)), hc = idx(HAIRC, h.hairColor), bc = idx(BODYC, (h.colors || {}).body);
-    const body = eq.body && byId[eq.body] ? eq.body : "camisa";
+    const eq = h.eq || {}, sk = Math.min(SKINS.length - 1, Math.max(0, h.skin ?? 1)), hc = idx(HAIRC, h.hairColor), bc = idx(BODYC, (h.colors || {}).body);
+    const fem = isFem(h), g = fem ? "f_" : "", ey = Math.min(EYEC.length - 1, Math.max(0, +h.eye || 0));
+    let body = eq.body && byId[eq.body] ? eq.body : "camisa";
+    if (!fem && byId[body].req.fem) body = "camisa";
     const out = [];
     if (eq.cape && byId[eq.cape]) out.push("c_" + eq.cape + "_b");
     if (eq.offhand && byId[eq.offhand]) out.push("s_" + eq.offhand + "_b");
     if (eq.hand && byId[eq.hand]) out.push("w_" + eq.hand + "_b");
-    out.push("body_" + sk, OUTFIT_COLORED[body] ? `o_${body}_${bc}` : "o_" + body);
+    out.push(g + "body_" + sk, OUTFIT_COLORED[body] ? `${g}o_${body}_${bc}` : g + "o_" + body);
     if (eq.cape && byId[eq.cape]) out.push("c_" + eq.cape);
-    out.push("head_" + sk, `face_${h.eyes && EYES.some(e => e[0] === h.eyes) ? h.eyes : "normal"}_${sk}`);
-    if (h.beard && h.beard !== "nenhuma" && body !== "ninja") out.push(`beard_${h.beard}_${hc}`);
+    out.push(g + "head_" + sk, `${g}face_${h.eyes && EYES.some(e => e[0] === h.eyes) ? h.eyes : "normal"}_${sk}${ey ? "_e" + ey : ""}`);
+    if (!fem && h.beard && h.beard !== "nenhuma" && body !== "ninja") out.push(`beard_${h.beard}_${hc}`);
+    if (h.acc && h.acc !== "nenhum" && ACCS.some(a => a[0] === h.acc)) out.push(g + "a_" + h.acc);
     if (h.hair !== "careca" && !["elmo", "capacete_bombeiro"].includes(eq.head)) out.push(`hair_${HAIRS.some(x => x[0] === h.hair) ? h.hair : "curto"}_${hc}`);
     if (eq.head && byId[eq.head]) out.push("h_" + eq.head);
     if (eq.offhand && byId[eq.offhand]) out.push("s_" + eq.offhand);
@@ -156,7 +168,7 @@ window.Art = window.Avatar = (() => {
   function avatarFace(seed) {
     const n = hashN(seed), pick = (a, k) => a[(n >>> k) % a.length];
     const bodies = ["camisa", "moletom", "kimono", "terno", "ninja", "armadura", "farda"];
-    const h = { skin: n % 6, hair: pick(HAIRS, 3)[0], hairColor: pick(HAIRC, 6), eyes: pick(EYES, 9)[0], beard: pick(BEARDS, 12)[0], colors: { body: pick(BODYC, 15) }, eq: { body: pick(bodies, 18), head: (n >>> 21) % 4 === 0 ? pick(["bone", "faixa_ninja", "chapeu_mago", "coroa"], 23) : undefined } };
+    const h = { gender: (n >>> 25) % 2 ? "f" : "m", skin: n % 6, hair: pick(HAIRS, 3)[0], hairColor: pick(HAIRC.slice(0, 10), 6), eyes: pick(EYES, 9)[0], eye: (n >>> 27) % 5, beard: pick(BEARDS, 12)[0], colors: { body: pick(BODYC, 15) }, eq: { body: pick(bodies, 18), head: (n >>> 21) % 4 === 0 ? pick(["bone", "faixa_ninja", "chapeu_mago", "coroa"], 23) : undefined } };
     return face(h);
   }
 
@@ -168,6 +180,6 @@ window.Art = window.Avatar = (() => {
 
   return {
     svg: hero, hero, face, boss, rival, emblemImg, avatarFace, prop, propUrl: iconUrl, icon, iconUrl, url, sceneUrl, petUrl, monUrl, layers,
-    ITEMS, byId, SLOTS, R, SKINS, SKIN_SW, HAIRC, BODYC, HAIRS, EYES, BEARDS, STAGES, stageOf, MONSTERS, monKey, RIVALS
+    ITEMS, byId, SLOTS, R, SKINS, SKIN_SW, HAIRC, BODYC, HAIRS, EYES, BEARDS, EYEC, EYEC_N, GENDERS, ACCS, isFem, STAGES, stageOf, MONSTERS, monKey, RIVALS
   };
 })();

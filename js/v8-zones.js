@@ -5,6 +5,7 @@
    lucide-names: settings chevron-right */
 (() => {
   const ZONES = {
+    academy:  { n: "Academia",  scene: "biblioteca", ic: "staff",     tag: "Academia dos Mestres", mon: "lich" },
     quest:    { n: "Jornada",   scene: "dojo",       ic: "sword",     tag: "Arena da Jornada",    mon: "hydra" },
     numbers:  { n: "Números",   scene: "quartel",    ic: "bolt",      tag: "Arena da Velocidade", mon: "orb_eyes" },
     reading:  { n: "Leitura",   scene: "biblioteca", ic: "book",      tag: "Biblioteca Antiga",   mon: "lich" },
@@ -15,7 +16,7 @@
     progress: { n: "Progresso", scene: "praia",      ic: "medal",     tag: "Salão dos Recordes",  mon: "" },
     install:  { n: "Ajustes",   scene: "dojo",       ic: "key",       tag: "Base do Herói",       mon: "" }
   };
-  const GRID = ["quest", "numbers", "reading", "palaces", "director", "pao", "words", "progress", "install"];
+  const GRID = ["academy", "quest", "numbers", "reading", "palaces", "director", "pao", "words", "progress"];
   const sceneUrl = id => Art.url("assets/px/scenes/" + id + ".webp");
   const monUrl = k => Art.monUrl({ kind: k });
   const Q = () => { try { return Quest.Q(); } catch (e) { return null; } };
@@ -113,8 +114,8 @@
     const paoN = Object.values(s.pao || {}).filter(x => x && x.p).length;
     return [
       { ok: !!q.hero.name, ic: "helm", t: "Criar seu herói", d: "Nome, classe e aparência", go: () => Quest.createHero(() => App.go("home")) },
-      { ok: q.tasks.length > 0, ic: "scroll", t: "Criar a primeira missão", d: "Das simples às complicadas", go: () => openQuest("mural", () => Quest.editTask(null)) },
-      { ok: q.bosses.length > 0, ic: "sword", t: "Criar o primeiro vilão", d: "Força, golpes e evolução", go: () => openQuest("chefoes", () => Quest.editBoss(null)) },
+      { ok: q.bosses.some(b => b.taskId), ic: "sword", t: "Criar a primeira missão-vilão", d: "Etapas viram golpes; concluir é o fatality", go: () => openQuest("missoes", () => Quest.newMission()) },
+      { ok: !!(s.academy && Object.keys(s.academy.read || {}).length), ic: "book", t: "Ler uma lição da Academia", d: "Técnicas dos livros clássicos", go: () => App.go("academy") },
       { ok: (s.palaces || []).length > 0, ic: "map", t: "Montar um palácio da memória", d: "Cômodos e lóci", go: () => { App.go("palaces"); setTimeout(() => { const b = document.getElementById("btnNewPalace"); if (b) b.click(); }, 80); } },
       { ok: paoN >= 10, ic: "crystal", t: "Preencher a tabela PAO", d: `${paoN}/100 códigos com pessoa`, go: () => App.go("pao", { tab: "table" }) },
       { ok: (s.library || []).length > 0, ic: "book", t: "Adicionar um texto ou livro", d: "PDF, internet ou colar", go: () => App.go("reading") }
@@ -195,7 +196,7 @@
     if (c) c.onclick = () => App.go("quest", { tab: "loja" });
     if (f) f.onclick = () => App.go("progress");
     sweep();
-    try { if (!Quest.Q().hero.name) Quest.createHero(() => App.go("home")); } catch (e) { console.warn(e); }
+    try { if (window.Onboard) Onboard.boot(); else if (!Quest.Q().hero.name) Quest.createHero(() => App.go("home")); } catch (e) { console.warn(e); }
   });
   window.Zones = { ZONES, sweep, paintTop };
 })();
